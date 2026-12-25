@@ -1,12 +1,19 @@
 package com.codewalnut.catalog;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+
+import java.util.HashSet;
+import java.util.Set;
 
 import static org.hamcrest.Matchers.hasSize;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -15,8 +22,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class ProductSearchIntegrationTest {
 
+    private static final Set<String> EXPECTED_PUBLIC_KEYS = Set.of("id", "name", "category", "priceCents");
+
     @Autowired
     private MockMvc mockMvc;
+
+    @Autowired
+    private ObjectMapper objectMapper;
 
     // A3: q=" ALPHA ", category TOOLS returns FIX-001, FIX-002, FIX-003 in order; never FIX-004
     @Test
@@ -99,14 +111,54 @@ class ProductSearchIntegrationTest {
                 .andExpect(jsonPath("$.totalPages").value(2));
     }
 
-    // A7: invalid pagination, q length > 80, non-numeric size -> 400
+    // A7 + F1: invalid pagination, explicit blanks, overflow, q length > 80 -> 400
     @Test
     void a7_invalidParametersReturn400() throws Exception {
+        mockMvc.perform(get("/api/products/search").param("page", "")).andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/products/search").param("size", "")).andExpect(status().isBadRequest());
         mockMvc.perform(get("/api/products/search").param("page", "-1")).andExpect(status().isBadRequest());
         mockMvc.perform(get("/api/products/search").param("page", "1001")).andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/products/search").param("page", "999999999999")).andExpect(status().isBadRequest());
         mockMvc.perform(get("/api/products/search").param("size", "0")).andExpect(status().isBadRequest());
         mockMvc.perform(get("/api/products/search").param("size", "101")).andExpect(status().isBadRequest());
         mockMvc.perform(get("/api/products/search").param("size", "abc")).andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/products/search").param("size", "999999999999")).andExpect(status().isBadRequest());
         mockMvc.perform(get("/api/products/search").param("q", "a".repeat(81))).andExpect(status().isBadRequest());
+    }
+
+    // F1: omitted page/size use defaults (0, 20); valid upper limits (1000, 100) succeed
+    @Test
+    void f1_defaultsAndUpperLimits() throws Exception {
+        mockMvc.perform(get("/api/products/search"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.page").value(0))
+                .andExpect(jsonPath("$.size").value(20))
+                .andExpect(jsonPath("$.items", hasSize(20)));
+
+        mockMvc.perform(get("/api/products/search")
+                        .param("page", "1000")
+                        .param("size", "100"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.page").value(1000))
+                .andExpect(jsonPath("$.size").value(100));
+    }
+
+    // F2: response items expose strictly the 4 public fields (no active or nameKey)
+    @Test
+    void f2_publicResponseFieldsOnly() throws Exception {
+        MvcResult result = mockMvc.perform(get("/api/products/search")
+                        .param("q", "alpha")
+                        .param("category", "TOOLS"))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        JsonNode root = objectMapper.readTree(result.getResponse().getContentAsString());
+        JsonNode items = root.get("items");
+
+        for (JsonNode item : items) {
+            Set<String> actualKeys = new HashSet<>();
+            item.fieldNames().forEachRemaining(actualKeys::add);
+            assertEquals(EXPECTED_PUBLIC_KEYS, actualKeys);
+        }
     }
 }

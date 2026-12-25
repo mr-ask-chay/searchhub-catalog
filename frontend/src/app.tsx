@@ -18,6 +18,7 @@ interface SearchResponse {
 }
 
 const PAGE_SIZE = 10;
+const MAX_PAGE_INDEX = 1000;
 
 function formatUsd(priceCents: number): string {
   return new Intl.NumberFormat('en-US', {
@@ -36,14 +37,15 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Debounce search input by 300ms and reset to page 0
+  // Debounce search input by 300ms and reset to page 0 only when query actually changes
   useEffect(() => {
+    if (queryInput === debouncedQuery) return;
     const timer = setTimeout(() => {
       setDebouncedQuery(queryInput);
       setPage(0);
     }, 300);
     return () => clearTimeout(timer);
-  }, [queryInput]);
+  }, [queryInput, debouncedQuery]);
 
   // Fetch products with AbortController to prevent stale responses
   useEffect(() => {
@@ -73,6 +75,7 @@ export default function App() {
         setData(json);
       } catch (err: any) {
         if (err?.name === 'AbortError') return;
+        setData(null);
         setError(err?.message || 'Failed to load products.');
       } finally {
         if (!controller.signal.aborted) {
@@ -90,6 +93,11 @@ export default function App() {
     setPage(0);
   };
 
+  const maxAccessiblePage = data ? Math.min(data.totalPages - 1, MAX_PAGE_INDEX) : 0;
+  const hitPageCap = Boolean(
+    data && data.totalPages - 1 > MAX_PAGE_INDEX && page >= MAX_PAGE_INDEX
+  );
+
   return (
     <div className="container py-4">
       <div className="d-flex justify-content-between align-items-center mb-4">
@@ -97,7 +105,7 @@ export default function App() {
           <h1 className="h3 mb-1">SearchHub Catalog</h1>
           <p className="text-muted mb-0">Fast prefix search across active products</p>
         </div>
-        {data && !loading && (
+        {data && !loading && !error && (
           <span className="badge text-bg-secondary fs-6">
             {data.total.toLocaleString()} result{data.total === 1 ? '' : 's'}
           </span>
@@ -208,12 +216,18 @@ export default function App() {
             <button
               type="button"
               className="btn btn-outline-primary"
-              disabled={data.totalPages === 0 || page + 1 >= data.totalPages}
-              onClick={() => setPage((p) => p + 1)}
+              disabled={data.totalPages === 0 || page >= maxAccessiblePage}
+              onClick={() => setPage((p) => Math.min(maxAccessiblePage, p + 1))}
             >
               Next
             </button>
           </nav>
+
+          {hitPageCap && (
+            <div className="alert alert-warning mt-3 mb-0 py-2 small" role="status">
+              Maximum browsable page reached (page {MAX_PAGE_INDEX + 1}). Please narrow your search to view more results.
+            </div>
+          )}
         </>
       )}
     </div>
